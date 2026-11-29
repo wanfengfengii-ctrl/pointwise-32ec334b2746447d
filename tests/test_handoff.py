@@ -1,0 +1,81 @@
+from service_support import request_json
+from tests.support import LectureTest
+
+
+class HandoffTests(LectureTest):
+    def test_indivisible_overlap(self):
+        a, b = self.release(), self.release('b')
+        self.open()
+        self.play(a, 'a12')
+        waiting = self.handoff()
+        self.assertEqual(waiting['status'], 'pending', '乙跨过下一句时仍须等候整段续接')
+        self.assertIsNone(waiting['receipt'])
+        self.assertEqual(waiting['reason'], 'no_whole_segment_at_boundary')
+        self.assertEqual(self.result('h'), waiting)
+        self.rejects(409, 'inactive_release', self.play, b, 'b23')
+        self.assertEqual(self.play(a, 'a3')['receipt']['sentence_ids'], ['s3'])
+        confirmed = self.result('h')
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(confirmed['receipt']['segment']['sentence_ids'], ['s4'])
+        self.assertEqual(self.handoff(), confirmed)
+        self.play(b, 'b4')
+        rows = self.close()['rows']
+        self.assertEqual([sid for row in rows for sid in row['sentence_ids']], ['s1', 's2', 's3', 's4'])
+        self.assertEqual([row['take_id'] for row in rows], ['a', 'a', 'b'])
+
+    def test_lost_reply_and_reproof(self):
+        a, b = self.release(), self.release('b')
+        self.open()
+        self.play(a, 'a12')
+        three = self.play(a, 'a3')
+        self.drop_reply('/handoff', request_id='h', take_id='b')
+        confirmed = self.wait_result('h', 'confirmed')
+        original_id = b['segments'][2]['original_id']
+        self.assertEqual(confirmed['receipt']['segment']['original_id'], original_id)
+        self.rejects(404, 'unknown_request', self.result, 'b4')
+        replacement = self.replace(b, self.sample['b_reproof'])
+        self.assertEqual([item['status'] for item in replacement['old_originals']], ['retired', 'retired', 'retained'])
+        self.edit_url = self.editing.reopen()
+        self.air_url = self.air.reopen()
+        self.assertEqual(self.result('h'), confirmed)
+        self.assertEqual(self.handoff(), confirmed)
+        self.rejects(409, 'request_parameters_changed', self.handoff, 'a')
+        self.assertEqual(self.air_get(f'/originals/{original_id}')['payload_b64'], 'QjQtdjE=')
+        for part in b['segments'][:2]:
+            self.rejects(410, 'retired_original', self.edit, f"/originals/{part['original_id']}")
+        self.rejects(409, 'inactive_release', self.play, a, 'a4', 'late')
+        self.rejects(404, 'unknown_request', self.result, 'late')
+        self.assertEqual(self.result('a3'), three)
+        pending = self.play(b, 'b4', defer=True)
+        self.assertIsNone(pending['receipt'])
+        self.assertEqual(len(self.events()), 2)
+        played = self.play(b, 'b4')
+        self.assertEqual(played['receipt']['original_id'], original_id)
+        self.assertEqual(self.play(b, 'b4'), played)
+        self.assertEqual([event['payload_b64'] for event in self.events()], ['QTEy', 'QTM=', 'QjQtdjE='])
+        self.assertEqual([row['segment_id'] for row in self.close()['rows']], ['a12', 'a3', 'b4'])
+
+    def test_delayed_old_segment(self):
+        a, b = self.release(), self.release('b')
+        self.open()
+        first = self.play(a, 'a12')
+        self.play(a, 'a3')
+        queued = self.play_body(a, 'a4', 'queued-a')
+        self.assertEqual(self.handoff()['status'], 'confirmed')
+        self.rejects(409, 'inactive_release', request_json, self.air_url, '/advance', queued)
+        self.rejects(404, 'unknown_request', self.result, 'queued-a')
+        self.assertEqual(self.play(a, 'a12'), first)
+        self.assertEqual(self.play(b, 'b4')['receipt']['take_id'], 'b')
+        self.assertEqual([event['segment_id'] for event in self.events()], ['a12', 'a3', 'b4'])
+
+    def test_pending_effect_delays_handoff(self):
+        a, b = self.release(), self.release('b')
+        self.open()
+        self.play(a, 'a12')
+        self.play(a, 'a3')
+        self.play(a, 'a4', defer=True)
+        self.assertEqual(self.handoff()['reason'], 'playback_unresolved')
+        self.assertEqual(self.play(a, 'a4')['status'], 'played')
+        self.assertEqual(self.result('h')['reason'], 'no_next_sentence')
+        self.rejects(409, 'inactive_release', self.play, b, 'b4')
+        self.assertEqual([event['take_id'] for event in self.events()], ['a', 'a', 'a'])

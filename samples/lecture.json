@@ -1,0 +1,36 @@
+{
+  "script": {
+    "script_id": "river-talk",
+    "base_revision": 0,
+    "sentences": [
+      {"id": "s1", "text": "请望向河面。"},
+      {"id": "s2", "text": "桥下有一排石阶。"},
+      {"id": "s3", "text": "请望向河面。"},
+      {"id": "s4", "text": "讲堂到这里结束。"}
+    ]
+  },
+  "a": {
+    "take_id": "a",
+    "segments": [
+      {"segment_id": "a12", "sentence_ids": ["s1", "s2"], "payload_b64": "QTEy"},
+      {"segment_id": "a3", "sentence_ids": ["s3"], "payload_b64": "QTM="},
+      {"segment_id": "a4", "sentence_ids": ["s4"], "payload_b64": "QTQ="}
+    ]
+  },
+  "b": {
+    "take_id": "b",
+    "segments": [
+      {"segment_id": "b1", "sentence_ids": ["s1"], "payload_b64": "QjE="},
+      {"segment_id": "b23", "sentence_ids": ["s2", "s3"], "payload_b64": "QjIz"},
+      {"segment_id": "b4", "sentence_ids": ["s4"], "payload_b64": "QjQtdjE="}
+    ]
+  },
+  "b_reproof": {
+    "take_id": "b",
+    "segments": [
+      {"segment_id": "b1", "sentence_ids": ["s1"], "payload_b64": "QjE="},
+      {"segment_id": "b23", "sentence_ids": ["s2", "s3"], "payload_b64": "QjIz"},
+      {"segment_id": "b4", "sentence_ids": ["s4"], "payload_b64": "QjQtdjI="}
+    ]
+  }
+}
