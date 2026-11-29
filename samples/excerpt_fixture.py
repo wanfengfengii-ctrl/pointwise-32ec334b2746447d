@@ -167,6 +167,62 @@ def expect_lost_response(future):
     raise AssertionError("The caller received a response that should have been dropped")
 
 
+def _excerpt(air, request_id, first, last):
+    return request_json(air, '/excerpt', {
+        'show_id': 'show', 'close_id': 'book', 'request_id': request_id,
+        'first_sentence_id': first, 'last_sentence_id': last,
+    })
+
+
+def exercise_excerpts(editing, air, sample):
+    rows = sample['book']['rows']
+    a12, a3, old_b4 = (row['original_id'] for row in rows)
+    new_b4 = sample['same_bytes_replacement']['original_id']
+
+    def share(original_id, allowed):
+        return request_json(editing, '/share', {'original_id': original_id, 'allowed': allowed})
+
+    # Originals start closed: the same range signs an empty order.
+    empty = _excerpt(air, 'empty', 's2', 's4')
+    assert empty['status'] == 'fixed' and empty['rows'] == []
+    # The cross-boundary segment and the equal-byte replacement never substitute for book rows.
+    share(a12, True)
+    share(new_b4, True)
+    assert _excerpt(air, 'blocked', 's2', 's4')['rows'] == []
+    share(a12, False)
+    share(new_b4, False)
+    # Withdrawal completed before the other original is opened: the two never share a moment.
+    share(a3, True)
+    one = _excerpt(air, 'only-a3', 's2', 's4')
+    assert [row['original_id'] for row in one['rows']] == [a3]
+    share(a3, False)
+    share(old_b4, True)
+    other = _excerpt(air, 'only-b4', 's2', 's4')
+    assert [row['original_id'] for row in other['rows']] == [old_b4]
+    share(a3, True)
+    # Both allowed at the same effective time: both rows in play order with local audio.
+    signed = _excerpt(air, 'clip', 's2', 's4')
+    assert [row['original_id'] for row in signed['rows']] == [a3, old_b4]
+    assert [row['payload_b64'] for row in signed['rows']] == ['QTM=', 'QjQtdjE=']
+    assert all(set(book_row) <= set(row) for book_row, row in zip(rows[1:], signed['rows']))
+    share(old_b4, False)
+    return {'signed': signed, 'still_allowed': a3}
+
+
+def verify_after_restart(root, summary):
+    with running(serve_editing(root / 'editing.db')) as editing:
+        with running(serve_air(root / 'air.db', editing)) as air:
+            signed = summary['signed']
+            # The signed order is retrieved by its original number after both ends reopen.
+            fetched = request_json(air, '/excerpt/show/clip')
+            assert fetched == signed
+            assert _excerpt(air, 'clip', 's2', 's4') == signed
+            # A fresh application of the same range only keeps the still-allowed row.
+            fresh = _excerpt(air, 'fresh', 's2', 's4')
+            assert [row['original_id'] for row in fresh['rows']] == [summary['still_allowed']]
+    return {'retrieved_rows': len(signed['rows']), 'fresh_rows': len(fresh['rows'])}
+
+
 def check_transport(editing, proxy, proxy_url):
     draft = {**lecture_sample()["script"], "script_id": "transport-check"}
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -196,7 +252,10 @@ def main():
         with running(editing_server) as editing, loopback_proxy(editing_server.server_port) as (proxy, link):
             with running(serve_air(root / "air.db", link)) as air:
                 sample = build_book(editing, air)
+                summary = exercise_excerpts(editing, air, sample)
             sample["transport_check_frozen_ids"] = check_transport(editing, proxy, link)
+        sample["excerpt_summary"] = summary
+        sample["restart_check"] = verify_after_restart(root, summary)
     print(json.dumps(sample, ensure_ascii=False))
 
 

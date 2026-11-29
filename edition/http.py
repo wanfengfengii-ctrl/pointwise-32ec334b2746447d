@@ -2,6 +2,7 @@ import argparse
 
 from edition.releases import claim_opening_release, get_handoff_candidate, get_release, publish_release, reserve_handoff_original
 from edition.replacements import replace_proof
+from edition.sharing import set_share, share_snapshot
 from edition.takes import get_current_proof
 from media.custody import custody_key, record_played_use, release_obligation
 from media.payloads import read_original
@@ -45,6 +46,9 @@ CREATE TABLE IF NOT EXISTS holds (
     original_id INTEGER NOT NULL REFERENCES originals(original_id), PRIMARY KEY(grant_id, original_id)
 );
 CREATE INDEX IF NOT EXISTS holds_by_original ON holds(original_id);
+CREATE TABLE IF NOT EXISTS shares (
+    original_id INTEGER PRIMARY KEY REFERENCES originals(original_id), allowed INTEGER NOT NULL
+);
 '''
 
 
@@ -86,6 +90,10 @@ class EditingHandler(JsonHandler):
             return freeze_script(db, body)
         if path == ('replace',):
             return replace_proof(db, body)
+        if path == ('share',):
+            return set_share(db, body)
+        if path == ('share-check',):
+            return share_snapshot(db, body)
         with write(db):
             if path == ('release',):
                 return publish_release(db, body).as_dict()

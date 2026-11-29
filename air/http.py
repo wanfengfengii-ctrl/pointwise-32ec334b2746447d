@@ -2,6 +2,7 @@ import argparse
 from urllib.parse import urlencode
 
 from air.effects import list_audible_segments
+from air.excerpts import find_excerpt, request_excerpt
 from air.handoffs import drain_cue_release, request_handoff
 from air.playback import advance_playback
 from air.receipts import get_result
@@ -82,6 +83,9 @@ class EditingClient:
             'show_id': show_id, 'grant_id': grant_id, 'attempt_id': attempt_id,
         })
 
+    def share_check(self, original_ids):
+        return request_json(self.base_url, '/share-check', {'original_ids': list(original_ids)})
+
 
 def initialize_air_store(path):
     with database(path) as db:
@@ -109,6 +113,8 @@ class AirHandler(JsonHandler):
                 return get_result(db, show_id, request_id)
             if kind == 'close':
                 return find_close_status(db, show_id, request_id)
+            if kind == 'excerpt':
+                return find_excerpt(db, show_id, request_id)
         raise Problem(404, 'unknown_route')
 
     def do_POST(self):
@@ -132,6 +138,8 @@ class AirHandler(JsonHandler):
             result = request_handoff(db, editing, show_id, request_id, text(body.get('take_id'), 'take_id'))
         elif path == ('close',):
             result = close_show(db, show_id, request_id)
+        elif path == ('excerpt',):
+            return request_excerpt(db, editing, {'show_id': show_id, **body})
         else:
             raise Problem(404, 'unknown_route')
         drain_cue_release(db, editing, show_id)
